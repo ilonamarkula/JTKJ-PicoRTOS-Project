@@ -12,8 +12,9 @@
 
 #include <stdbool.h>
 #include <math.h>
+#include <ctype.h>
 
-// Pinokoko taskeille
+// Pinokoko
 #define DEFAULT_STACK_SIZE 2048
 
 // Bufferikoko receive_taskille (merkit työasemalta Picolle)
@@ -31,9 +32,8 @@ typedef enum {
 // Globaalit IMU:n arvot
 float ax, ay,az, gx, gy, gz, t;
 
-// Välilyöntilaskuri
-int space_counter = 0;
-char symbol;
+int space_counter = 0; // Välilyöntilaskuri
+char symbol; // Tulostettava merkki
 
 // Summerin ja LCD-näytön FreeRTOS-jonon kahvat
 QueueHandle_t buzzerQueue = NULL;
@@ -56,7 +56,7 @@ static void btn_fxn(uint gpio, uint32_t eventMask) {
 
     //Tila vaihtuu
     if (gpio == BUTTON1 && (eventMask & GPIO_IRQ_EDGE_FALL)) {
-        space_counter = 0; // Space counter nollaksi kun painetaan nappi1
+        space_counter = 0; // välilyöntilaskuri nollaksi kun painetaan nappi1
         state = READ_SENSOR;
     }
 
@@ -176,19 +176,15 @@ static void receive_task(void *pvParameters){
                 line[index] = '\0';    
                 printf("\n__Työaseman viesti morsena:   %s__\n", line); // Debug-viesti terminaaliin
 
-                // Lähetetään koko viesti LCD jonoon
-                xQueueSend(displayQueue, line, 0);
+                // Lähetetään koko viesti vain LCD-taskille (hoitaa sekä näytön että äänet)
+                xQueueSend(displayQueue, line, portMAX_DELAY);
 
-                // Lähetetään viesti merkki kerrallaan summerijonoon
-                for (size_t i = 0; i < index; i++) {
-                    xQueueSend(buzzerQueue, &line[i], portMAX_DELAY);
-                }
                 index = 0;
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
 
             // Kirjoitetaan lisää merkkejä jos bufferissa on tilaa
-            else if (index < INPUT_BUFFER_SIZE -1 ) {
+            else if (index < INPUT_BUFFER_SIZE - 1) {
                 line[index++] = (char)c;
             }
 
@@ -196,10 +192,10 @@ static void receive_task(void *pvParameters){
             else {
                 line[INPUT_BUFFER_SIZE - 1] = '\0';
                 printf("\n__Työaseman viesti morsena:   %s__\n", line);
-                xQueueSend(displayQueue, line, 0);
-                for (size_t i = 0; i < INPUT_BUFFER_SIZE - 1; i++) {
-                    xQueueSend(buzzerQueue, &line[i], portMAX_DELAY);
-                }
+
+                // Lähetetään puskuri vain LCD-taskille
+                xQueueSend(displayQueue, line, portMAX_DELAY);
+
                 index = 0; 
                 line[index++] = (char)c; 
             }
@@ -209,22 +205,22 @@ static void receive_task(void *pvParameters){
         }
     }
 }
+    
 
 // Morsemerkkien äänet
 static void play_morse_sound(char symbol) {
     if (symbol == '.') {
         buzzer_play_tone(440, 150);     // Lyhyt piippaus
-        vTaskDelay(pdMS_TO_TICKS(100)); // Tauko piippausten välissä selkeyttää
+        vTaskDelay(pdMS_TO_TICKS(60)); // Tauko piippausten välissä selkeyttää
     }
     
     else if (symbol == '-') {
         buzzer_play_tone(440, 450);     // Pitkä piippaus
-        vTaskDelay(pdMS_TO_TICKS(100));
+        vTaskDelay(pdMS_TO_TICKS(60));
     }
 
-    // Lisäsin taukoja että piippauksia on helpompi kuunnella T:iitu
     else if (symbol == ' ') {
-        vTaskDelay(pdMS_TO_TICKS(300)); // Tauko kirjainten ja sanojen välissä
+        vTaskDelay(pdMS_TO_TICKS(200)); // Tauko kirjainten ja sanojen välissä
     }
 }
 
@@ -245,30 +241,67 @@ static void buzzer_task(void *pvParameters) {
         }
     }
 }
-
-// LCD näytölle tulostus
+    
+// LCD-näytön ja työasemaviesti-summerin synkronoitu taski
 static void display_task(void *pvParameters) {
     (void)pvParameters;
 
     char receivedLine[INPUT_BUFFER_SIZE];
+    char letterBuf[16];
+    int bufIdx = 0;
 
     while (1) {
-        // Odottaa viestiä LCD jonosta
         if (xQueueReceive(displayQueue, receivedLine, portMAX_DELAY) == pdTRUE) {
-            vTaskSuspend(sensorTask); // Pysäytetään anturin luku päivityksen ajaksi
+            vTaskSuspend(sensorTask); // Suojataan I2C-väylä IMU-anturilta
 
             clear_display();
-            write_text(receivedLine);
+            bufIdx = 0;
 
+            for (int i = 0; ; i++) {
+                char c = receivedLine[i];
+
+                if (c == '.' || c == '-') {
+                    // Kerätään kirjaimen kaikki merkit ensin puskuriin
+                    if (bufIdx < (int)sizeof(letterBuf) - 1) {
+                        letterBuf[bufIdx++] = c;
+                        letterBuf[bufIdx] = '\0';
+                    }
+                } 
+                else if (c == ' ' || c == '\0') {
+                    // Kun kirjaimen merkit on kerätty -> tulostetaan KOKO KIRJAIN KERRALLA
+                    if (bufIdx > 0) {
+                        clear_display();
+                        write_text(letterBuf);
+
+                        // Soitetaan kirjaimen piippaukset peräkkäin samalla kun kirjain näkyy
+                        for (int j = 0; j < bufIdx; j++) {
+                            play_morse_sound(letterBuf[j]);
+                        }
+                        bufIdx = 0;
+                    }
+
+                    // Tyhjennetään näyttö mustaksi kirjainten välissä
+                    clear_display();
+
+                    if (c == ' ') {
+                        play_morse_sound(' '); // Musta tauko kirjainten/sanojen välissä
+                    } else {
+                        break; // Koko viesti valmis
+                    }
+                }
+            }
+
+            clear_display();          // Jätetään näyttö mustaksi lopuksi
             vTaskResume(sensorTask);  // Jatketaan anturin lukua
         }
     }
 }
 
+
 int main() {
     stdio_init_all();
     init_hat_sdk();
-    sleep_ms(300); //Odotetaan hetki, että USB:n ja HATin alustukset on tehty
+    sleep_ms(300); // Odotetaan hetki, että USB ja hat ehditään alustaa
 
     init_display();
     clear_display();
@@ -296,11 +329,6 @@ int main() {
     gpio_set_irq_enabled_with_callback(BUTTON1, GPIO_IRQ_EDGE_FALL, true, btn_fxn);
     gpio_set_irq_enabled(BUTTON2, GPIO_IRQ_EDGE_FALL, true);
 
-
-    // Tästä alaspäin on pelkkää taskien luomista
-
-    // Periaatteessa tätä TaskHandle_t me ei kai tarvita, et vois
-    // vaan suoraan laittaa xTaskCreate() vikaan kohtaan NULL
     TaskHandle_t printTask, receiveTask, buzzerTask, displayTask = NULL;
 
     BaseType_t result = xTaskCreate(
