@@ -1,4 +1,35 @@
 // Group members: Heini Haarala, Ilona Markula and Iitu Raunama
+
+/*
+-------------------------------
+AI:n käyttö (Google Gemini AI):
+-------------------------------
+
+1. Jonot buzzerQueue ja displayQueue
+
+Luodessamme buzzer_taskia pohdimme, mikä olisi järkevin ja helpoin
+tapa saada print_taskin määräämät pisteet ja viivat soitettua summerilla
+oikeassa järjestyksessä (FIFO).
+
+Meinattiin luoda omia taulukoita, mutta kysyttiin AI:lta, että tarjoaako FreeRTOS
+jotain valmiita systeemejä merkkijonojen siirtämiselle taskilta toiselle.
+
+AI suositteli jonoja, jotka toimivat juuri tällä FIFO-systeemillä.
+Koodin saa yksinkertaiseen muotoon ja jonot sisältyvät tason 2 lisätoiminnallisuuksiin.
+
+Hyödynnettiin jonoja myös display_taskissa, jotta LCD-näytölle voi tulostaa
+viestin kirjain kerrallaan helposti.
+
+--------------
+
+2. sensorTask TaskHandle_t:
+
+Picon asentojen tunnistus ei enää toiminut LCD-näytölle tulostamisen jälkeen.
+Ongelma on siis luultavasti I2C-linjalla. Kysyimme AI:lta apua ja
+lisäsimme sen kehotuksesta display_taskiin vTaskSuspend ja vTaskResume
+sensor_taskille, jotta IMU-anturin luku lakkaa näytön päivityksen ajaksi.
+*/
+
 #include <stdio.h>
 #include <string.h>
 
