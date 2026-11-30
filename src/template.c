@@ -2,7 +2,7 @@
 
 /*
 -------------------------------
-AI:n käyttö (Google Gemini AI):
+AI:n käyttö (Google Gemini AI & ChatGPT):
 -------------------------------
 
 1. Jonot buzzerQueue ja displayQueue
@@ -28,6 +28,22 @@ Picon asentojen tunnistus ei enää toiminut LCD-näytölle tulostamisen jälkee
 Ongelma on siis luultavasti I2C-linjalla. Kysyimme AI:lta apua ja
 lisäsimme sen kehotuksesta display_taskiin vTaskSuspend ja vTaskResume
 sensor_taskille, jotta IMU-anturin luku lakkaa näytön päivityksen ajaksi.
+
+--------------
+
+3. Volatile state_t state
+
+Ohjelma oli herkkä menemään rikki, sillä tiloja vaihdetaan useammassa taskissa. 
+AI suositteli, että tilamuuttuja määritellään volatileksi, jotta tilamuuttujan arvo
+luetaan aina suoraan muistista eikä välimuistista.
+
+--------------
+
+4. Tilakone ja print_task
+
+Mietin, miten print_task ja tilojen käsittely olisi järkevin toteuttaa, ja ChatGPT ehdotti switch -rakennetta. 
+Rakensin print_taskin koodin AI:n ehdotuksesta switch -rakenteella ja hioin sen useamman eri version kautta valmiiksi. t.Ilona
+
 */
 
 #include <stdio.h>
